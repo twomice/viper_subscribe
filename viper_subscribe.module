@@ -15,6 +15,7 @@ use Drupal\taxonomy\Entity\Term;
 use Drupal\message\Entity\Message;
 use Drupal\message\MessageInterface;
 use Drupal\message_subscribe\Subscribers\DeliveryCandidate;
+use Drupal\Core\Session\AccountInterface;
 
 /**
  * Implements hook_views_pre_render()
@@ -288,60 +289,9 @@ function viper_subscribe_message_subscribe_get_subscribers_alter(array &$uids, a
  * Implements hook_node_insert().
  */
 function viper_subscribe_node_insert(Node $node) {
-  $id = $node->id();
-  $database = \Drupal::database();
-  // Look for any rows that say we should skip notifications for this node. i.e.,
-  // such a row must exist and must say 'skip_notifications'; otherwise, we send
-  // the notificaitons.
-  $query = $database->query("SELECT COUNT(*) FROM `viper_subscribe_node` WHERE nid = {$id} AND skip_notification = 1;");
-  $result = $query->fetchAll();
-  $count = $result[0]->{'COUNT(*)'};
-  if ($count == 0) {
-    $subscribers = \Drupal::service('message_subscribe.subscribers');
-
-    // Add a message for the node author.
-    $template = $node->isPublished() ? 'publish_node' : 'create_node';
-    $message = Message::create(['template' => $template, 'uid' => $node->getOwnerId()]);
-    $message->set('field_node_reference', $node);
-    $message->set('field_published', $node->isPublished());
-    $message->save();
-
-    //get our config for autosubscribe and apply it
-    $autosubscribe = \Drupal::config('viper_subscribe.settings')->get('viper_subscribe.autosubscribe');
-    if ($autosubscribe) {
-
-      //autosub COULD be for just some bundles like this
-      //if (in_array($node->bundle(), ['article'])) {
-      // Find all active users.
-      $query = \Drupal::entityQuery('user')
-        ->condition('status', 1);
-      $uids = $query->execute();
-      $users = User::loadMultiple($uids);
-
-      // Add a content subscription flag for each user.
-      // If there are a lot of users this should probably be queued, which would
-      // require more custom code. For this example we'll assume the list is
-      // a manageable size.
-      $flag_service = \Drupal::service('flag');
-      foreach ($users as $account) {
-        $flag_id = 'subscribe_node';
-        $flag = $flag_service->getFlagById($flag_id);
-        // Check if already flagged to avoid exception error.
-        $flagging = $flag_service->getFlagging($flag, $node, $account);
-        if (!$flagging) {
-          $flag_service->flag($flag, $node, $account);
-        }
-      }
-      //end optional bundle filtering
-      //}
-    }
-    // Do nothing more for unpublished nodes.
-    if (!$node->isPublished()) {
-      return;
-    }
-    // Queue messages to notify all the node subscribers about published node.
-    $subscribers->sendMessage($node, $message);
-  }
+  _viper_subscribe_autosubscribe_authors($node);
+  _viper_subscribe_autosubscribe_all($node);
+  _viper_subscribe_notify($node);
 }
 
 /**
@@ -492,4 +442,124 @@ function viper_subscribe_form_node_submit(array $form, Drupal\Core\Form\FormStat
       'skip_notification' => $viper_subscribe_skip_notifications,
     ])
     ->execute();
+}
+
+/**
+ * Send notifications for all subscribers on this node.
+ * @param Node $node
+ * @return void
+ */
+function _viper_subscribe_notify(Node $node) {
+  $id = $node->id();
+
+  $database = \Drupal::database();
+  // Look for any rows that say we should skip notifications for this node. i.e.,
+  // such a row must exist and must say 'skip_notifications'; otherwise, we send
+  // the notificaitons.
+  $query = $database->query("SELECT COUNT(*) FROM `viper_subscribe_node` WHERE nid = {$id} AND skip_notification = 1;");
+  $result = $query->fetchAll();
+  $count = $result[0]->{'COUNT(*)'};
+  if ($count == 0) {
+    $subscribers = \Drupal::service('message_subscribe.subscribers');
+
+    // Add a message for the node author.
+    $template = $node->isPublished() ? 'publish_node' : 'create_node';
+    $message = Message::create(['template' => $template, 'uid' => $node->getOwnerId()]);
+    $message->set('field_node_reference', $node);
+    $message->set('field_published', $node->isPublished());
+    $message->save();
+
+    // Do nothing more for unpublished nodes.
+    if (!$node->isPublished()) {
+      return;
+    }
+    // Queue messages to notify all the node subscribers about published node.
+    $subscribers->sendMessage($node, $message);
+  }
+}
+
+/**
+ * Conditionally autosubscribe all users to the given node.
+ *
+ * @param Node $node
+ */
+function _viper_subscribe_autosubscribe_all(Node $node) {
+  //get our config for autosubscribe and apply it
+  $autosubscribe = \Drupal::config('viper_subscribe.settings')->get('viper_subscribe.autosubscribe');
+  if ($autosubscribe) {
+
+    //autosub COULD be for just some bundles like this
+    //if (in_array($node->bundle(), ['article'])) {
+    // Find all active users.
+    $query = \Drupal::entityQuery('user')
+      ->condition('status', 1);
+    $uids = $query->execute();
+    $users = User::loadMultiple($uids);
+
+    // Add a content subscription flag for each user.
+    // If there are a lot of users this should probably be queued, which would
+    // require more custom code. For this example we'll assume the list is
+    // a manageable size.
+    foreach ($users as $user) {
+      _viper_subscribe_subscribe_user_node($node, $user);
+    }
+    //end optional bundle filtering
+    //}
+  }
+}
+
+/**
+ * Conditionally autosubscribe node owner and additional authors to the given node.
+ *
+ * @param Node $node
+ */
+function _viper_subscribe_autosubscribe_authors(Node $node) {
+  // Compile a list of authors: node owner plus additional authors.
+  $authors = [];
+  $node_owner = $node->getOwner();
+  if ($node_owner) {
+    $authors[] = $node_owner;
+  }
+  $addl_author_users = $node->get('field_addl_authors')->referencedEntities();
+  if (is_array($addl_author_users)) {
+    $authors = array_merge($authors, $addl_author_users);
+  }
+
+  // Send all authors to be (conditionally) auto-subscribed to the node.
+  foreach ($authors as $author) {
+    _viper_subscribe_autosubscribe_author($node, $author);
+  }
+}
+
+/**
+ * Conditionally autosubscribe a given author to a given node.
+ *
+ * @param Node $node
+ * @param AccountInterface $author
+ */
+function _viper_subscribe_autosubscribe_author(Node $node, AccountInterface $author) {
+  $user_data = \Drupal::service('user.data');
+  // For a given author (user), subscribe them to this node if their 'autosubscribe_my_content'
+  // preference is enabled.
+  if ($user_data->get('viper_subscribe', $author->id(), 'autosubscribe_my_content')) {
+    _viper_subscribe_subscribe_user_node($node, $author);
+  }
+}
+
+/**
+ * Subscribe a given user to a given node.
+ *
+ * @param Node $node
+ * @param AccountInterface $user
+ */
+function _viper_subscribe_subscribe_user_node(Node $node, AccountInterface $user) {
+  $flag_service = \Drupal::service('flag');
+  $flag_id = 'subscribe_node';
+  $flag = $flag_service->getFlagById($flag_id);
+  // Add a content subscription flag for this user on this node.
+  // Check if already flagged to avoid exception error.
+  $flagging = $flag_service->getFlagging($flag, $node, $user);
+  if (!$flagging) {
+    $flag_service->flag($flag, $node, $user);
+  }
 }
