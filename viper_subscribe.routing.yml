@@ -5,3 +5,14 @@ vipersettings.form:
     _title: 'Viper Subscribe settings'
   requirements:
     _permission: 'administer site configuration'
+viper_subscribe.preferences_form:
+  path: '/user/{user}/message-subscribe/viper-subscribe-preferences'
+  defaults:
+    _form: '\Drupal\viper_subscribe\Form\PreferencesForm'
+    _title: 'Subscription Preferences'
+  requirements:
+    _custom_access: '\Drupal\viper_subscribe\Form\PreferencesForm::access'
+  options:
+    parameters:
+      user:
+        type: entity:user

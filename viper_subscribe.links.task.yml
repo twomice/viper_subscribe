@@ -1,0 +1,5 @@
+viper_subscribe.preferences_form:
+  route_name: viper_subscribe.preferences_form
+  title: Preferences
+  weight: 5
+  parent_id: message_subscribe_ui.tab
