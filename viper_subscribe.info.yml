@@ -14,3 +14,4 @@ dependencies:
   - drupal:node
   - drupal:comment
 configure: vipersettings.form
+version: '8.x-1.1'
