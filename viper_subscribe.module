@@ -520,9 +520,13 @@ function _viper_subscribe_autosubscribe_authors(Node $node) {
   if ($node_owner) {
     $authors[] = $node_owner;
   }
-  $addl_author_users = $node->get('field_addl_authors')->referencedEntities();
-  if (is_array($addl_author_users)) {
-    $authors = array_merge($authors, $addl_author_users);
+  // Some node types don't have the field_addl_authors field; so only do this
+  // if node has that field.
+  if ($node->hasField('field_addl_authors')) {
+    $addl_author_users = $node->get('field_addl_authors')->referencedEntities();
+    if (is_array($addl_author_users)) {
+      $authors = array_merge($authors, $addl_author_users);
+    }
   }
 
   // Send all authors to be (conditionally) auto-subscribed to the node.
@@ -538,11 +542,14 @@ function _viper_subscribe_autosubscribe_authors(Node $node) {
  * @param AccountInterface $author
  */
 function _viper_subscribe_autosubscribe_author(Node $node, AccountInterface $author) {
-  $user_data = \Drupal::service('user.data');
-  // For a given author (user), subscribe them to this node if their 'autosubscribe_my_content'
-  // preference is enabled.
-  if ($user_data->get('viper_subscribe', $author->id(), 'autosubscribe_my_content')) {
-    _viper_subscribe_subscribe_user_node($node, $author);
+  // Only take action if $author is not anonymous user
+  if ($author->id()) {
+    $user_data = \Drupal::service('user.data');
+    // For a given author (user), subscribe them to this node if their 'autosubscribe_my_content'
+    // preference is enabled.
+    if ($user_data->get('viper_subscribe', $author->id(), 'autosubscribe_my_content')) {
+      _viper_subscribe_subscribe_user_node($node, $author);
+    }
   }
 }
 
