@@ -66,6 +66,7 @@ class ContentTypeSubscriptionBlock extends BlockBase {
     //for any leftover content types, create a flag link with the first node we can find of that type
     foreach ($options as $id => $label) {
       $nids = \Drupal::entityQuery('node')
+        ->accessCheck(TRUE)
         ->condition('type', $id)
         ->range(0, 1)
         ->execute();

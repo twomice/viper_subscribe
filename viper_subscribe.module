@@ -381,7 +381,7 @@ function viper_subscribe_update_message_status(ContentEntityBase $entity) {
   if (!empty($entity->original) && $entity->isPublished() == $entity->original->isPublished()) {
     return;
   }
-  $query = \Drupal::entityQuery('message');
+  $query = \Drupal::entityQuery('message')->accessCheck(FALSE);
   $field = 'field_' . $entity->getEntityType()->id() . '_reference';
   $query->condition($field . '.target_id', $entity->id());
 
@@ -492,6 +492,7 @@ function _viper_subscribe_autosubscribe_all(Node $node) {
     //if (in_array($node->bundle(), ['article'])) {
     // Find all active users.
     $query = \Drupal::entityQuery('user')
+      ->accessCheck(FALSE)
       ->condition('status', 1);
     $uids = $query->execute();
     $users = User::loadMultiple($uids);
